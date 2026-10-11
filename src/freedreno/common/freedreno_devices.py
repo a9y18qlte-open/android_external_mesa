@@ -70,6 +70,7 @@ add_gpus([
 
 # FIXME: measure on the hardware
 add_gpus([
+        GPUId(504),
         GPUId(505),
         GPUId(506),
     ], GPUInfo(
