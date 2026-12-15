@@ -208,6 +208,12 @@ fd5_sampler_view_create(struct pipe_context *pctx, struct pipe_resource *prsc,
       break;
    }
 
+   if (cso->target != PIPE_BUFFER && fd_resource_ubwc_enabled(rsc, lvl)) {
+      so->texconst3 |= A5XX_TEX_CONST_3_FLAG | A5XX_TEX_CONST_3_TILE_ALL |
+                       A5XX_TEX_CONST_3_MIN_LAYERSZ(rsc->layout.layer_size);
+      so->offset = fd_resource_ubwc_offset(rsc, lvl, cso->u.tex.first_layer);
+   }
+
    return &so->base;
 }
 

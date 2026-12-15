@@ -11,13 +11,37 @@
 
 #include "freedreno_layout.h"
 
+static void
+fdl5_layout_ubwc(struct fdl_layout *layout, const struct fdl_image_params *params)
+{
+   uint32_t meta_pitch = align(DIV_ROUND_UP(params->width0, 16), 64);
+   uint32_t meta_height = align(DIV_ROUND_UP(params->height0, 4), 16);
+   uint32_t meta_size = align(meta_pitch * meta_height, 4096);
+   struct fdl_slice *slice = &layout->slices[0];
+
+   layout->ubwc = true;
+   layout->tile_all = true;
+   layout->ubwc_width0 = meta_pitch;
+   layout->ubwc_layer_size = meta_size;
+   layout->ubwc_slices[0].offset = 0;
+   layout->ubwc_slices[0].size0 = meta_pitch * meta_height;
+
+   slice->offset = meta_size;
+   slice->size0 = fdl_pitch(layout, 0) * align(params->height0, 16);
+
+   layout->layer_size = align64(meta_size + slice->size0, 4096);
+   layout->size = layout->layer_size;
+}
+
 void
 fdl5_layout_image(struct fdl_layout *layout, const struct fdl_image_params *params)
 {
    memset(layout, 0, sizeof(*layout));
 
    assert(params->nr_samples > 0);
-   assert(!params->ubwc && !params->force_ubwc);
+   assert(!params->ubwc || (params->tile_mode && params->mip_levels == 1 &&
+                            params->array_size == 1 && !params->is_3d &&
+                            params->nr_samples == 1));
 
    layout->width0 = params->width0;
    layout->height0 = params->height0;
@@ -45,6 +69,11 @@ fdl5_layout_image(struct fdl_layout *layout, const struct fdl_image_params *para
       fdl_set_pitchalign(layout, fdl_cpp_shift(layout) + 7);
    else
       fdl_set_pitchalign(layout, fdl_cpp_shift(layout) + 6);
+
+   if (params->ubwc) {
+      fdl5_layout_ubwc(layout, params);
+      return;
+   }
 
    for (uint32_t level = 0; level < params->mip_levels; level++) {
       uint32_t depth = u_minify(params->depth0, level);

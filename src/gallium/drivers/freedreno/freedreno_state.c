@@ -222,6 +222,11 @@ fd_set_shader_images(struct pipe_context *pctx, mesa_shader_stage shader,
             continue;
 
          mask |= BIT(n);
+
+         if (images[i].resource && is_a5xx(ctx->screen) &&
+             fd_resource(images[i].resource)->layout.ubwc)
+            fd_resource_uncompress(ctx, fd_resource(images[i].resource), true);
+
          util_copy_image_view(buf, &images[i]);
 
          if (buf->resource) {

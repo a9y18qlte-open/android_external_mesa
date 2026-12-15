@@ -190,7 +190,8 @@ realloc_bo(struct fd_resource *rsc, uint32_t size)
    struct fd_screen *screen = fd_screen(rsc->b.b.screen);
    uint32_t flags =
       ((prsc->target == PIPE_BUFFER) ? FD_BO_HINT_BUFFER : FD_BO_HINT_IMAGE) |
-      COND(rsc->layout.tile_mode, FD_BO_NOMAP) |
+      COND(rsc->layout.tile_mode && !(rsc->layout.ubwc && is_a5xx(screen)),
+           FD_BO_NOMAP) |
       COND((prsc->usage == PIPE_USAGE_STAGING) &&
            (prsc->flags & PIPE_RESOURCE_FLAG_MAP_COHERENT),
            FD_BO_CACHED_COHERENT) |
@@ -212,7 +213,9 @@ realloc_bo(struct fd_resource *rsc, uint32_t size)
     * the kernel, which are zeroed).  sleep(1) in this spot didn't work
     * around the issue, but any memset value seems to.
     */
-   if (rsc->layout.ubwc) {
+   if (rsc->layout.ubwc && is_a5xx(screen)) {
+      memset(fd_bo_map(bo), 0, rsc->layout.ubwc_layer_size);
+   } else if (rsc->layout.ubwc) {
       rsc->needs_ubwc_clear = true;
    }
 
@@ -1312,7 +1315,8 @@ get_best_layout(struct fd_screen *screen,
       return FD_LAYOUT_LINEAR;
    }
 
-   bool ubwc_ok = is_a6xx(screen) && !screen->info->props.is_a702;
+   bool ubwc_ok = (is_a6xx(screen) && !screen->info->props.is_a702) ||
+                  is_a5xx(screen);
    if (FD_DBG(NOUBWC))
       ubwc_ok = false;
 
@@ -1714,7 +1718,7 @@ static const struct u_transfer_vtbl transfer_vtbl = {
    .get_stencil = fd_resource_get_stencil,
 };
 
-static bool
+bool
 fd_layout_resource_for_handle(struct fd_resource *rsc, struct winsys_handle *handle)
 {
    struct pipe_resource *prsc = &rsc->b.b;
