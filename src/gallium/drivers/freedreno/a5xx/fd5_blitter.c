@@ -164,6 +164,10 @@ can_do_blit(const struct pipe_blit_info *info)
    if (info->window_rectangle_include)
       return false;
 
+   if (fd_resource(info->src.resource)->layout.ubwc ||
+       fd_resource(info->dst.resource)->layout.ubwc)
+      return false;
+
    if (info->render_condition_enable)
       return false;
 

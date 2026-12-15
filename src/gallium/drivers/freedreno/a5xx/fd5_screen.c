@@ -134,11 +134,9 @@ fd5_screen_init(struct pipe_screen *pscreen)
    pscreen->context_create = fd5_context_create;
    pscreen->is_format_supported = fd5_screen_is_format_supported;
 
-   screen->layout_resource = fd5_layout_resource;
+   fd5_resource_screen_init(pscreen);
    if (screen->gpu_id == 504)
       screen->tile_mode = fd504_tile_mode;
-   if (FD_DBG(TTILE))
-      screen->tile_mode = fd5_tile_mode;
 
    fd5_emit_init_screen(pscreen);
    ir3_screen_init(pscreen);

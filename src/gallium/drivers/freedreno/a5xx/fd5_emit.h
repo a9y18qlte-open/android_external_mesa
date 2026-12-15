@@ -17,6 +17,7 @@
 #include "fd5_screen.h"
 #include "freedreno_batch.h"
 #include "freedreno_context.h"
+#include "freedreno_resource.h"
 #include "ir3_gallium.h"
 
 struct fd_ringbuffer;
@@ -140,6 +141,22 @@ fd5_emit_blit(struct fd_batch *batch, struct fd_ringbuffer *ring)
    emit_marker5(ring, 7);
 }
 
+static inline uint32_t
+fd5_ubwc_render_cntl(const struct pipe_framebuffer_state *pfb)
+{
+   uint32_t mask = 0;
+
+   for (unsigned i = 0; i < pfb->nr_cbufs; i++) {
+      const struct pipe_surface *psurf = &pfb->cbufs[i];
+      if (psurf->texture &&
+          fd_resource_ubwc_enabled(fd_resource(psurf->texture), psurf->level))
+         mask |= 1 << i;
+   }
+
+   return A5XX_RB_RENDER_CNTL_FLAG_MRTS(mask) |
+          A5XX_RB_RENDER_CNTL_FLAG_MRTS2(mask);
+}
+
 static inline void
 fd5_emit_render_cntl(struct fd_context *ctx, bool blit, bool binning) assert_dt
 {
@@ -160,6 +177,8 @@ fd5_emit_render_cntl(struct fd_context *ctx, bool blit, bool binning) assert_dt
                      COND(binning, A5XX_RB_RENDER_CNTL_BINNING_PASS) |
                      COND(binning, A5XX_RB_RENDER_CNTL_DISABLE_COLOR_PIPE) |
                      COND(samples_passed, A5XX_RB_RENDER_CNTL_SAMPLES_PASSED) |
+                     COND(!binning,
+                          fd5_ubwc_render_cntl(&ctx->batch->framebuffer)) |
                      COND(!blit, 0x8));
 
    OUT_PKT4(ring, REG_A5XX_GRAS_SC_CNTL, 1);

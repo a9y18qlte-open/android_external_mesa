@@ -101,14 +101,22 @@ emit_mrt(struct fd_ringbuffer *ring, unsigned nr_bufs,
                         COND(uint, A5XX_SP_FS_MRT_REG_COLOR_UINT) |
                         COND(srgb, A5XX_SP_FS_MRT_REG_COLOR_SRGB));
 
-      /* when we support UBWC, these would be the system memory
-       * addr/pitch/etc:
-       */
       OUT_PKT4(ring, REG_A5XX_RB_MRT_FLAG_BUFFER(i), 4);
-      OUT_RING(ring, 0x00000000); /* RB_MRT_FLAG_BUFFER[i].ADDR_LO */
-      OUT_RING(ring, 0x00000000); /* RB_MRT_FLAG_BUFFER[i].ADDR_HI */
-      OUT_RING(ring, A5XX_RB_MRT_FLAG_BUFFER_PITCH(0));
-      OUT_RING(ring, A5XX_RB_MRT_FLAG_BUFFER_ARRAY_PITCH(0));
+      if (rsc && fd_resource_ubwc_enabled(rsc, bufs[i].level)) {
+         OUT_RELOC(ring, rsc->bo,
+                   fd_resource_ubwc_offset(rsc, bufs[i].level,
+                                           bufs[i].first_layer),
+                   0, 0);
+         OUT_RING(ring, A5XX_RB_MRT_FLAG_BUFFER_PITCH(
+                           fdl_ubwc_pitch(&rsc->layout, bufs[i].level)));
+         OUT_RING(ring, A5XX_RB_MRT_FLAG_BUFFER_ARRAY_PITCH(
+                           rsc->layout.layer_size));
+      } else {
+         OUT_RING(ring, 0x00000000);
+         OUT_RING(ring, 0x00000000);
+         OUT_RING(ring, A5XX_RB_MRT_FLAG_BUFFER_PITCH(0));
+         OUT_RING(ring, A5XX_RB_MRT_FLAG_BUFFER_ARRAY_PITCH(0));
+      }
    }
 }
 
@@ -558,6 +566,9 @@ fd5_emit_tile_mem2gmem(struct fd_batch *batch, const struct fd_tile *tile)
    emit_mrt(ring, pfb->nr_cbufs, pfb->cbufs, NULL);
    //	emit_zs(ring, &pfb->zsbuf, NULL);
 
+   OUT_PKT4(ring, REG_A5XX_RB_RENDER_CNTL, 1);
+   OUT_RING(ring, fd5_ubwc_render_cntl(pfb));
+
    OUT_PKT4(ring, REG_A5XX_RB_CNTL, 1);
    OUT_RING(ring, A5XX_RB_CNTL_WIDTH(gmem->bin_w) |
                      A5XX_RB_CNTL_HEIGHT(gmem->bin_h) | A5XX_RB_CNTL_BYPASS);
@@ -612,7 +623,7 @@ emit_gmem2mem_surf(struct fd_batch *batch, uint32_t base,
 {
    struct fd_ringbuffer *ring = batch->gmem;
    struct fd_resource *rsc = fd_resource(psurf->texture);
-   bool tiled;
+   bool tiled, ubwc;
    uint32_t offset, pitch;
 
    if (!rsc->valid)
@@ -627,16 +638,27 @@ emit_gmem2mem_surf(struct fd_batch *batch, uint32_t base,
 
    assert(psurf->first_layer == psurf->last_layer);
 
+   ubwc = fd_resource_ubwc_enabled(rsc, psurf->level);
+
    OUT_PKT4(ring, REG_A5XX_RB_BLIT_FLAG_DST, 4);
-   OUT_RING(ring, 0x00000000); /* RB_BLIT_FLAG_DST_LO */
-   OUT_RING(ring, 0x00000000); /* RB_BLIT_FLAG_DST_HI */
-   OUT_RING(ring, 0x00000000); /* RB_BLIT_FLAG_DST_PITCH */
-   OUT_RING(ring, 0x00000000); /* RB_BLIT_FLAG_DST_ARRAY_PITCH */
+   if (ubwc) {
+      OUT_RELOC(ring, rsc->bo,
+                fd_resource_ubwc_offset(rsc, psurf->level, psurf->first_layer),
+                0, 0);
+      OUT_RING(ring, A5XX_RB_BLIT_FLAG_DST_PITCH(
+                        fdl_ubwc_pitch(&rsc->layout, psurf->level)));
+      OUT_RING(ring, A5XX_RB_BLIT_FLAG_DST_ARRAY_PITCH(rsc->layout.layer_size));
+   } else {
+      OUT_RING(ring, 0x00000000); /* RB_BLIT_FLAG_DST_LO */
+      OUT_RING(ring, 0x00000000); /* RB_BLIT_FLAG_DST_HI */
+      OUT_RING(ring, 0x00000000); /* RB_BLIT_FLAG_DST_PITCH */
+      OUT_RING(ring, 0x00000000); /* RB_BLIT_FLAG_DST_ARRAY_PITCH */
+   }
 
    tiled = fd_resource_tile_mode(psurf->texture, psurf->level);
 
    OUT_PKT4(ring, REG_A5XX_RB_RESOLVE_CNTL_3, 5);
-   OUT_RING(ring, 0x00000004 | /* XXX RB_RESOLVE_CNTL_3 */
+   OUT_RING(ring, (ubwc ? 0x0000000e : 0x00000004) |
                      COND(tiled, A5XX_RB_RESOLVE_CNTL_3_TILED));
    OUT_RELOC(ring, rsc->bo, offset, 0, 0); /* RB_BLIT_DST_LO/HI */
    OUT_RING(ring, A5XX_RB_BLIT_DST_PITCH(pitch));
