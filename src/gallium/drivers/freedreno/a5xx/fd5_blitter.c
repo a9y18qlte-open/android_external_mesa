@@ -168,6 +168,11 @@ can_do_blit(const struct pipe_blit_info *info)
        fd_resource(info->dst.resource)->layout.ubwc)
       return false;
 
+   if (info->dst.resource->target != PIPE_BUFFER &&
+       (fd_resource(info->src.resource)->layout.tile_mode == TILE5_LINEAR ||
+        fd_resource(info->dst.resource)->layout.tile_mode == TILE5_LINEAR))
+      return false;
+
    if (info->render_condition_enable)
       return false;
 
