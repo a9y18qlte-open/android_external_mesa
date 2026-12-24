@@ -179,6 +179,7 @@ batch_draw_tracking_for_dirty_bits(struct fd_batch *batch) assert_dt
          if (target) {
             resource_written(batch, target->base.buffer);
             resource_written(batch, target->offset_buf);
+            batch->streamout = true;
          }
       }
    }

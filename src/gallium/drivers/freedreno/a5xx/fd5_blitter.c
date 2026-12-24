@@ -512,7 +512,7 @@ resolve_from_gmem(struct fd_context *ctx,
 
    struct fd_batch *batch = src->track->write_batch;
    if (!batch || batch->ctx != ctx || batch->nondraw || batch->flushed ||
-       batch->tessellation || batch->resolve_dst.texture ||
+       batch->tessellation || batch->streamout || batch->resolve_dst.texture ||
        dst->track->batch_mask) {
       fd_screen_unlock(ctx->screen);
       return false;

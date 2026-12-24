@@ -781,6 +781,12 @@ fd_gmem_render_tiles(struct fd_batch *batch)
    if (FD_DBG(SYSMEM))
       sysmem = true;
 
+   /* On a5xx the streamout offsets are loaded, reset and stored in the draw
+    * cmdstream, which must only run once.
+    */
+   if (batch->streamout && ctx->screen->gen == 5)
+      sysmem = true;
+
    if (batch->resolve_dst.texture)
       sysmem = false;
 
