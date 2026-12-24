@@ -228,6 +228,25 @@ find_in_bucket(struct fd_bo_bucket *bucket, uint32_t flags)
    return bo;
 }
 
+static struct fd_bo *
+find_in_larger_bucket(struct fd_bo_cache *cache, struct fd_bo_bucket *bucket,
+                      uint32_t flags)
+{
+   struct fd_bo_bucket *end = &cache->cache_bucket[cache->num_buckets];
+
+   if (bucket->size < 1024 * 1024)
+      return NULL;
+
+   for (struct fd_bo_bucket *b = bucket + 1;
+        b < end && b->size / 2 <= bucket->size; b++) {
+      struct fd_bo *bo = find_in_bucket(b, flags);
+      if (bo)
+         return bo;
+   }
+
+   return NULL;
+}
+
 /* NOTE: size is potentially rounded up to bucket size: */
 struct fd_bo *
 fd_bo_cache_alloc(struct fd_bo_cache *cache, uint32_t *size, uint32_t flags)
@@ -248,6 +267,8 @@ retry:
       *size = bucket->size;
       simple_mtx_lock(&cache->lock);
       bo = find_in_bucket(bucket, flags);
+      if (!bo)
+         bo = find_in_larger_bucket(cache, bucket, flags);
       simple_mtx_unlock(&cache->lock);
       if (bo) {
          VG_BO_OBTAIN(bo);
