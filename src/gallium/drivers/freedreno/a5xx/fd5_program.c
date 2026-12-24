@@ -466,6 +466,8 @@ fd5_program_emit(struct fd_context *ctx, struct fd_ringbuffer *ring,
     */
    if (do_streamout && !emit->binning_pass)
       emit_stream_out(ring, s[VS].v, &l);
+   else if (!do_streamout)
+      fd5_emit_streamout_disable(ring);
 
    for (i = 0, j = 0; (i < 16) && (j < l.cnt); i++) {
       uint32_t reg = 0;

@@ -211,6 +211,16 @@ enum fd5_state_group {
    FD5_GROUP_RESOURCES,
 };
 
+static inline void
+fd5_emit_streamout_disable(struct fd_ringbuffer *ring)
+{
+   OUT_PKT7(ring, CP_CONTEXT_REG_BUNCH, 4);
+   OUT_RING(ring, REG_A5XX_VPC_SO_CNTL);
+   OUT_RING(ring, 0);
+   OUT_RING(ring, REG_A5XX_VPC_SO_BUF_CNTL);
+   OUT_RING(ring, 0);
+}
+
 bool fd5_can_use_draw_state(struct fd_context *ctx,
                             struct fd5_emit *emit) assert_dt;
 void fd5_disable_draw_state(struct fd_ringbuffer *ring);

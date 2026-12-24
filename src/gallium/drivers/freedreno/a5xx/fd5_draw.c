@@ -123,6 +123,14 @@ fd5_draw_vbo(struct fd_context *ctx, const struct pipe_draw_info *info,
       dirty = ctx->dirty;
    }
 
+   /* The program emit enables streamout, and it has to come before any
+    * other state, so start over for every draw which streams out:
+    */
+   if (vp->stream_output.num_outputs && ctx->streamout.num_targets) {
+      fd_context_all_dirty(ctx);
+      dirty = ctx->dirty;
+   }
+
    emit.dirty = dirty;
 
    draw_impl(ctx, ctx->batch->draw, &emit, index_offset);
