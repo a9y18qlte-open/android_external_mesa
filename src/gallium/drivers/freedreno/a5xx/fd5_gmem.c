@@ -743,6 +743,7 @@ fd5_emit_sysmem_prep(struct fd_batch *batch) assert_dt
    OUT_RING(ring, 0x0);
 
    fd5_event_write(batch, ring, PC_CCU_INVALIDATE_COLOR, false);
+   fd5_event_write(batch, ring, PC_CCU_INVALIDATE_DEPTH, false);
 
    OUT_PKT4(ring, REG_A5XX_PC_POWER_CNTL, 1);
    OUT_RING(ring, ctx->screen->info->num_sp_cores - 1); /* PC_POWER_CNTL */
