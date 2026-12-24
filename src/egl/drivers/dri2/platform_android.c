@@ -644,8 +644,17 @@ droid_swap_buffers(_EGLDisplay *disp, _EGLSurface *draw,
    if (dri2_surf->back)
       dri2_surf->back->age = 1;
 
+   _EGLContext *ctx = _eglGetCurrentContext();
+   const bool msaa = draw->Config && draw->Config->Samples > 1;
+
+   if (!msaa)
+      dri2_surf_update_fence_fd(ctx, disp, draw);
+
    dri2_flush_drawable_for_swapbuffers_flags(disp, draw,
                                              __DRI2_NOTHROTTLE_SWAPBUFFER);
+
+   if (msaa)
+      dri2_surf_update_fence_fd(ctx, disp, draw);
 
    if (dri2_dpy->pure_swrast) {
       driSwapBuffers(dri2_surf->dri_drawable, n_rects, rects);

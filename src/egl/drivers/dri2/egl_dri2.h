@@ -601,6 +601,10 @@ dri2_display_destroy(_EGLDisplay *disp);
 struct dri2_egl_display *
 dri2_display_create(_EGLDisplay *disp);
 
+void
+dri2_surf_update_fence_fd(_EGLContext *ctx, _EGLDisplay *disp,
+                          _EGLSurface *surf);
+
 EGLBoolean
 dri2_init_surface(_EGLSurface *surf, _EGLDisplay *disp, EGLint type,
                   _EGLConfig *conf, const EGLint *attrib_list,

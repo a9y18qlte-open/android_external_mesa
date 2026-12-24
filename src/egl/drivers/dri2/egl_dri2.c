@@ -1388,7 +1388,7 @@ dri2_destroy_surface(_EGLDisplay *disp, _EGLSurface *surf)
    return ret;
 }
 
-static void
+void
 dri2_surf_update_fence_fd(_EGLContext *ctx, _EGLDisplay *disp,
                           _EGLSurface *surf)
 {
@@ -1677,11 +1677,8 @@ dri2_swap_buffers_with_damage(_EGLDisplay *disp, _EGLSurface *surf,
 {
    struct dri2_egl_display *dri2_dpy = dri2_egl_display(disp);
    struct dri_drawable *dri_drawable = dri2_surface_get_dri_drawable(surf);
-   _EGLContext *ctx = _eglGetCurrentContext();
    EGLBoolean ret;
 
-   if (ctx && surf)
-      dri2_surf_update_fence_fd(ctx, disp, surf);
    ret = dri2_dpy->vtbl->swap_buffers(disp, surf, rects, n_rects);
 
    /* SwapBuffers marks the end of the frame; reset the damage region for
