@@ -259,6 +259,17 @@ fd5_clear(struct fd_context *ctx, enum fd_buffer_mask buffers,
        is_z32(pfb->zsbuf.format))
       return false;
 
+   /* In bypass the clear writes memory directly, so pixels from earlier draws
+    * can't stay in the CCU:
+    */
+   if (ctx->batch->num_draws > 0) {
+      fd5_event_write(ctx->batch, ring, PC_CCU_FLUSH_COLOR_TS, true);
+      fd5_event_write(ctx->batch, ring, PC_CCU_FLUSH_DEPTH_TS, true);
+      OUT_WFI5(ring);
+      fd5_event_write(ctx->batch, ring, PC_CCU_INVALIDATE_COLOR, false);
+      fd5_event_write(ctx->batch, ring, PC_CCU_INVALIDATE_DEPTH, false);
+   }
+
    fd5_emit_render_cntl(ctx, true, false);
 
    if (buffers & FD_BUFFER_COLOR) {
