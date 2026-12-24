@@ -923,7 +923,8 @@ resource_transfer_map(struct pipe_context *pctx, struct pipe_resource *prsc,
              * already had rendering flushed for all tiles.  So we can
              * use a staging buffer to do the upload.
              */
-            if (is_renderable(prsc))
+            if (is_renderable(prsc) &&
+                !(is_a5xx(ctx->screen) && prsc->target == PIPE_BUFFER))
                staging_rsc = fd_alloc_staging(ctx, rsc, level, box, usage);
             if (staging_rsc) {
                trans->staging_prsc = &staging_rsc->b.b;
