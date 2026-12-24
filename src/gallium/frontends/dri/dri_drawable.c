@@ -614,6 +614,12 @@ notify_before_flush_cb(void* _args)
          pipe->invalidate_resource(pipe, args->drawable->msaa_textures[ST_ATTACHMENT_DEPTH_STENCIL]);
    }
 
+   if (pipe->invalidate_resource &&
+       (args->flags & __DRI2_FLUSH_INVALIDATE_MSAA_COLOR) &&
+       args->drawable->msaa_textures[ST_ATTACHMENT_BACK_LEFT] &&
+       !args->drawable->msaa_textures[ST_ATTACHMENT_FRONT_LEFT])
+      pipe->invalidate_resource(pipe, args->drawable->msaa_textures[ST_ATTACHMENT_BACK_LEFT]);
+
    if (args->ctx->hud) {
       hud_run(args->ctx->hud, args->ctx->st->cso_context,
               args->drawable->textures[ST_ATTACHMENT_BACK_LEFT]);

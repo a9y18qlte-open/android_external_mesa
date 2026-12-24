@@ -81,6 +81,7 @@ typedef struct {
 #define __DRI2_FLUSH_DRAWABLE (1 << 0) /* the drawable should be flushed. */
 #define __DRI2_FLUSH_CONTEXT  (1 << 1) /* glFlush should be called */
 #define __DRI2_FLUSH_INVALIDATE_ANCILLARY (1 << 2)
+#define __DRI2_FLUSH_INVALIDATE_MSAA_COLOR (1 << 3)
 
 enum __DRI2throttleReason {
    __DRI2_THROTTLE_SWAPBUFFER,

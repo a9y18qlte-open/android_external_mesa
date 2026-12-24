@@ -608,6 +608,10 @@ droid_query_buffer_age(_EGLDisplay *disp, _EGLSurface *surface)
       return -1;
    }
 
+   /* The multisampled buffer is discarded on swap */
+   if (surface->Config && surface->Config->Samples > 1)
+      return 0;
+
    return dri2_surf->back ? dri2_surf->back->age : 0;
 }
 
@@ -650,8 +654,14 @@ droid_swap_buffers(_EGLDisplay *disp, _EGLSurface *draw,
    if (!msaa)
       dri2_surf_update_fence_fd(ctx, disp, draw);
 
-   dri2_flush_drawable_for_swapbuffers_flags(disp, draw,
-                                             __DRI2_NOTHROTTLE_SWAPBUFFER);
+   if (msaa && !has_mutable_rb && !dri2_dpy->swrast_not_kms)
+      dri_flush(dri2_egl_context(ctx)->dri_context, dri2_surf->dri_drawable,
+                __DRI2_FLUSH_DRAWABLE | __DRI2_FLUSH_INVALIDATE_ANCILLARY |
+                   __DRI2_FLUSH_INVALIDATE_MSAA_COLOR,
+                __DRI2_NOTHROTTLE_SWAPBUFFER);
+   else
+      dri2_flush_drawable_for_swapbuffers_flags(disp, draw,
+                                                __DRI2_NOTHROTTLE_SWAPBUFFER);
 
    if (msaa)
       dri2_surf_update_fence_fd(ctx, disp, draw);
