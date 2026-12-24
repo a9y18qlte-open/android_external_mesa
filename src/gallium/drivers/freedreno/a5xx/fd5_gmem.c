@@ -623,7 +623,8 @@ fd5_emit_tile_renderprep(struct fd_batch *batch, const struct fd_tile *tile)
 
 static void
 emit_gmem2mem_surf(struct fd_batch *batch, uint32_t base,
-                   struct pipe_surface *psurf, enum a5xx_blit_buf buf)
+                   struct pipe_surface *psurf, enum a5xx_blit_buf buf,
+                   bool msaa_resolve)
 {
    struct fd_ringbuffer *ring = batch->gmem;
    struct fd_resource *rsc = fd_resource(psurf->texture);
@@ -671,8 +672,6 @@ emit_gmem2mem_surf(struct fd_batch *batch, uint32_t base,
    OUT_PKT4(ring, REG_A5XX_RB_BLIT_CNTL, 1);
    OUT_RING(ring, A5XX_RB_BLIT_CNTL_BUF(buf));
 
-   //	bool msaa_resolve = pfb->samples > 1;
-   bool msaa_resolve = false;
    OUT_PKT4(ring, REG_A5XX_RB_CLEAR_CNTL, 1);
    OUT_RING(ring, COND(msaa_resolve, A5XX_RB_CLEAR_CNTL_MSAA_RESOLVE));
 
@@ -689,9 +688,11 @@ fd5_emit_tile_gmem2mem(struct fd_batch *batch, const struct fd_tile *tile)
       struct fd_resource *rsc = fd_resource(pfb->zsbuf.texture);
 
       if (!rsc->stencil || (batch->resolve & FD_BUFFER_DEPTH))
-         emit_gmem2mem_surf(batch, gmem->zsbuf_base[0], &pfb->zsbuf, BLIT_ZS);
+         emit_gmem2mem_surf(batch, gmem->zsbuf_base[0], &pfb->zsbuf, BLIT_ZS,
+                            false);
       if (rsc->stencil && (batch->resolve & FD_BUFFER_STENCIL))
-         emit_gmem2mem_surf(batch, gmem->zsbuf_base[1], &pfb->zsbuf, BLIT_S);
+         emit_gmem2mem_surf(batch, gmem->zsbuf_base[1], &pfb->zsbuf, BLIT_S,
+                            false);
    }
 
    if (batch->resolve & FD_BUFFER_COLOR) {
@@ -702,9 +703,13 @@ fd5_emit_tile_gmem2mem(struct fd_batch *batch, const struct fd_tile *tile)
          if (!(batch->resolve & (PIPE_CLEAR_COLOR0 << i)))
             continue;
          emit_gmem2mem_surf(batch, gmem->cbuf_base[i], &pfb->cbufs[i],
-                            BLIT_MRT0 + i);
+                            BLIT_MRT0 + i, false);
       }
    }
+
+   if (batch->resolve_dst.texture)
+      emit_gmem2mem_surf(batch, gmem->cbuf_base[0], &batch->resolve_dst,
+                         BLIT_MRT0, true);
 }
 
 static void

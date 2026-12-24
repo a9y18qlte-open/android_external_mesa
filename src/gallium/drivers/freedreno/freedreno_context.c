@@ -344,9 +344,20 @@ fd_context_batch_draw(struct fd_context *ctx)
 
    fd_batch_reference(&batch, ctx->batch);
 
+   if (unlikely(batch && batch->resolve_dst.texture)) {
+      fd_batch_flush(batch);
+      fd_batch_reference(&batch, NULL);
+      fd_batch_reference(&ctx->batch, NULL);
+   }
+
    if (unlikely(!batch)) {
       batch =
          fd_batch_from_fb(ctx, &ctx->framebuffer);
+      if (batch->resolve_dst.texture) {
+         fd_batch_flush(batch);
+         fd_batch_reference(&batch, NULL);
+         batch = fd_batch_from_fb(ctx, &ctx->framebuffer);
+      }
       fd_batch_reference(&ctx->batch, batch);
       fd_context_all_dirty(ctx);
    }

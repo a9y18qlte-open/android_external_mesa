@@ -219,6 +219,11 @@ struct fd_batch {
 
    struct pipe_framebuffer_state framebuffer;
 
+   /* Single sampled surface that cbufs[0] is resolved to when the tiles are
+    * stored.  Nothing else can be drawn in the batch once this is set.
+    */
+   struct pipe_surface resolve_dst;
+
    struct fd_submit *submit;
 
    /**

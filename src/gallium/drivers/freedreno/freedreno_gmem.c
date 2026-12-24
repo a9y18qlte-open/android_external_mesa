@@ -781,6 +781,9 @@ fd_gmem_render_tiles(struct fd_batch *batch)
    if (FD_DBG(SYSMEM))
       sysmem = true;
 
+   if (batch->resolve_dst.texture)
+      sysmem = false;
+
    /* Layered rendering always needs bypass. */
    for (unsigned i = 0; i < pfb->nr_cbufs; i++) {
       struct pipe_surface *psurf = &pfb->cbufs[i];

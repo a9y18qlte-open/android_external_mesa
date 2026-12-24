@@ -275,6 +275,7 @@ __fd_batch_destroy_locked(struct fd_batch *batch)
    assert(batch->dependents_mask == 0);
 
    util_copy_framebuffer_state(&batch->framebuffer, NULL);
+   pipe_resource_reference(&batch->resolve_dst.texture, NULL);
 
    pipe_resource_reference(&batch->query_buf, NULL);
 

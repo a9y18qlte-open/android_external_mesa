@@ -460,11 +460,100 @@ emit_blit(struct fd_ringbuffer *ring, const struct pipe_blit_info *info)
    }
 }
 
+static bool
+is_whole_surface(const struct pipe_resource *prsc, unsigned level,
+                 const struct pipe_box *box)
+{
+   return level == 0 && prsc->target == PIPE_TEXTURE_2D &&
+          prsc->array_size == 1 && box->x == 0 && box->y == 0 && box->z == 0 &&
+          box->width == prsc->width0 && box->height == prsc->height0 &&
+          box->depth == 1;
+}
+
+/* Resolve while storing the tiles of the batch that renders to the source,
+ * if that batch is not flushed yet.
+ */
+static bool
+resolve_from_gmem(struct fd_context *ctx,
+                  const struct pipe_blit_info *info) assert_dt
+{
+   struct pipe_resource *psrc = info->src.resource;
+   struct pipe_resource *pdst = info->dst.resource;
+   struct fd_resource *src = fd_resource(psrc);
+   struct fd_resource *dst = fd_resource(pdst);
+   enum pipe_format format = info->src.format;
+
+   if (ctx->screen->gpu_id == 504 || FD_DBG(SYSMEM) || !ctx->screen->reorder)
+      return false;
+
+   if (psrc->nr_samples <= 1 || pdst->nr_samples > 1)
+      return false;
+
+   if (info->mask != PIPE_MASK_RGBA || info->scissor_enable ||
+       info->alpha_blend || info->swizzle_enable ||
+       info->num_window_rectangles)
+      return false;
+
+   /* The hw does not resolve R8 correctly, other formats are untested: */
+   if (format != PIPE_FORMAT_R8G8B8A8_UNORM &&
+       format != PIPE_FORMAT_R8G8B8X8_UNORM)
+      return false;
+
+   if (format != info->dst.format || format != psrc->format ||
+       format != pdst->format)
+      return false;
+
+   if (!is_whole_surface(psrc, info->src.level, &info->src.box) ||
+       !is_whole_surface(pdst, info->dst.level, &info->dst.box) ||
+       psrc->width0 != pdst->width0 || psrc->height0 != pdst->height0)
+      return false;
+
+   fd_screen_lock(ctx->screen);
+
+   struct fd_batch *batch = src->track->write_batch;
+   if (!batch || batch->ctx != ctx || batch->nondraw || batch->flushed ||
+       batch->tessellation || batch->resolve_dst.texture ||
+       dst->track->batch_mask) {
+      fd_screen_unlock(ctx->screen);
+      return false;
+   }
+
+   const struct pipe_framebuffer_state *pfb = &batch->framebuffer;
+   if (pfb->nr_cbufs != 1 || pfb->cbufs[0].texture != psrc ||
+       pfb->cbufs[0].format != format || pfb->layers > 1 ||
+       pfb->width != psrc->width0 || pfb->height != psrc->height0) {
+      fd_screen_unlock(ctx->screen);
+      return false;
+   }
+
+   fd_batch_resource_write(batch, dst);
+
+   fd_screen_unlock(ctx->screen);
+
+   batch->resolve_dst = pfb->cbufs[0];
+   batch->resolve_dst.texture = NULL;
+   batch->resolve_dst.nr_samples = 0;
+   pipe_resource_reference(&batch->resolve_dst.texture, pdst);
+
+   /* Every tile has to be stored, also the ones without draws: */
+   batch->max_scissor.minx = 0;
+   batch->max_scissor.miny = 0;
+   batch->max_scissor.maxx = pfb->width - 1;
+   batch->max_scissor.maxy = pfb->height - 1;
+
+   fd_batch_needs_flush(batch);
+
+   return true;
+}
+
 bool
 fd5_blitter_blit(struct fd_context *ctx,
                  const struct pipe_blit_info *info) assert_dt
 {
    struct fd_batch *batch;
+
+   if (resolve_from_gmem(ctx, info))
+      return true;
 
    if (!can_do_blit(info)) {
       return false;
