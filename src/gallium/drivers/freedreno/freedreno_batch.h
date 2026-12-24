@@ -120,6 +120,9 @@ struct fd_batch {
     */
    bool needs_wfi : 1;
 
+   /* a5xx: does the draw cmdstream have active CP_SET_DRAW_STATE groups? */
+   bool draw_state : 1;
+
    /* To decide whether to render to system memory, keep track of the
     * number of draws, and whether any of them require multisample,
     * depth_test (or depth write), stencil_test, blending, and

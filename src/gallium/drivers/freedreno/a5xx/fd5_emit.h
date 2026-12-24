@@ -32,6 +32,7 @@ struct fd5_emit {
    const struct pipe_draw_indirect_info *indirect;
 	const struct pipe_draw_start_count_bias *draw;
    bool binning_pass;
+   bool draw_state; /* put program and resources in state groups */
    struct ir3_cache_key key;
    enum fd_dirty_3d_state dirty;
 
@@ -201,6 +202,18 @@ fd5_emit_lrz_flush(struct fd_batch *batch, struct fd_ringbuffer *ring)
    OUT_PKT4(ring, REG_A5XX_GRAS_LRZ_CNTL, 1);
    OUT_RING(ring, 0x0);
 }
+
+/* Loaded in this order.  The program has to come first, because its
+ * HLSQ_UPDATE_CNTL write discards state which no draw has used yet.
+ */
+enum fd5_state_group {
+   FD5_GROUP_PROG,
+   FD5_GROUP_RESOURCES,
+};
+
+bool fd5_can_use_draw_state(struct fd_context *ctx,
+                            struct fd5_emit *emit) assert_dt;
+void fd5_disable_draw_state(struct fd_ringbuffer *ring);
 
 void fd5_emit_vertex_bufs(struct fd_ringbuffer *ring,
                           struct fd5_emit *emit) assert_dt;

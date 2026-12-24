@@ -30,8 +30,9 @@ draw_impl(struct fd_context *ctx, struct fd_ringbuffer *ring,
 
    fd5_emit_state(ctx, ring, emit);
 
-   if ((ctx->dirty_shader[MESA_SHADER_VERTEX] & FD_DIRTY_SHADER_PROG) ||
-       (emit->dirty & (FD_DIRTY_VTXBUF | FD_DIRTY_VTXSTATE)))
+   if (!emit->draw_state &&
+       ((ctx->dirty_shader[MESA_SHADER_VERTEX] & FD_DIRTY_SHADER_PROG) ||
+        (emit->dirty & (FD_DIRTY_VTXBUF | FD_DIRTY_VTXSTATE))))
       fd5_emit_vertex_bufs(ring, emit);
 
    OUT_PKT4(ring, REG_A5XX_VFD_INDEX_OFFSET, 2);
@@ -110,12 +111,25 @@ fd5_draw_vbo(struct fd_context *ctx, const struct pipe_draw_info *info,
    emit.no_lrz_write = fp->writes_pos || fp->no_earlyz || fp->has_kill;
 
    emit.binning_pass = false;
+   emit.draw_state = fd5_can_use_draw_state(ctx, &emit);
+
+   if (emit.draw_state) {
+      ctx->batch->draw_state = true;
+   } else if (ctx->batch->draw_state) {
+      /* The groups may not have been loaded, so emit everything again: */
+      fd5_disable_draw_state(ctx->batch->draw);
+      ctx->batch->draw_state = false;
+      fd_context_all_dirty(ctx);
+      dirty = ctx->dirty;
+   }
+
    emit.dirty = dirty;
 
    draw_impl(ctx, ctx->batch->draw, &emit, index_offset);
 
    /* and now binning pass: */
    emit.binning_pass = true;
+   emit.draw_state = false;
    emit.dirty = dirty & ~(FD_DIRTY_BLEND);
    emit.vs = NULL; /* we changed key so need to refetch vp */
    emit.fs = NULL;

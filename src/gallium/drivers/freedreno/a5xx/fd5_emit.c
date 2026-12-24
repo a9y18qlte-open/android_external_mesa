@@ -113,7 +113,8 @@ fd5_emit_const_ptrs(struct fd_ringbuffer *ring, mesa_shader_stage type,
 static bool
 is_stateobj(struct fd_ringbuffer *ring)
 {
-   return false;
+   /* only used for CP_SET_DRAW_STATE groups: */
+   return !!(ring->flags & FD_RINGBUFFER_STREAMING);
 }
 
 static void
@@ -493,6 +494,139 @@ fd5_emit_vertex_bufs(struct fd_ringbuffer *ring, struct fd5_emit *emit)
    OUT_RING(ring, A5XX_VFD_CONTROL_0_VTXCNT(j));
 }
 
+static void
+emit_draw_state(struct fd_ringbuffer *ring, struct fd_ringbuffer *state,
+                enum fd5_state_group group)
+{
+   uint32_t dwords = fd_ringbuffer_size(state) / 4;
+
+   assert(state->cur <= state->end);
+
+   OUT_PKT7(ring, CP_SET_DRAW_STATE, 3);
+   OUT_RING(ring, CP_SET_DRAW_STATE__0_COUNT(dwords) |
+                     CP_SET_DRAW_STATE__0_GROUP_ID(group));
+   OUT_RB(ring, state);
+   fd_ringbuffer_del(state);
+}
+
+void
+fd5_disable_draw_state(struct fd_ringbuffer *ring)
+{
+   OUT_PKT7(ring, CP_SET_DRAW_STATE, 3);
+   OUT_RING(ring, CP_SET_DRAW_STATE__0_COUNT(0) |
+                     CP_SET_DRAW_STATE__0_DISABLE_ALL_GROUPS |
+                     CP_SET_DRAW_STATE__0_GROUP_ID(0));
+   OUT_RING(ring, CP_SET_DRAW_STATE__1_ADDR_LO(0));
+   OUT_RING(ring, CP_SET_DRAW_STATE__2_ADDR_HI(0));
+}
+
+/* Upper bound for everything emit_resources() writes, in bytes */
+static unsigned
+resources_size(struct fd_context *ctx, struct fd5_emit *emit)
+{
+   unsigned dwords = 256;
+
+   dwords += 4 * (fd5_emit_get_vp(emit)->constlen +
+                  fd5_emit_get_fp(emit)->constlen);
+   dwords += 10 * (fd5_emit_get_vp(emit)->inputs_count + 1);
+   for (unsigned i = 0; i < 2; i++) {
+      struct fd_texture_stateobj *tex =
+         &ctx->tex[i ? MESA_SHADER_FRAGMENT : MESA_SHADER_VERTEX];
+      dwords += 4 * tex->num_samplers + 12 * tex->num_textures;
+   }
+
+   return dwords * 4;
+}
+
+/* State groups are only loaded for draws which are visible in the current
+ * tile, so they can't hold anything which relies on an earlier group having
+ * been loaded, or which has side effects.
+ */
+bool
+fd5_can_use_draw_state(struct fd_context *ctx, struct fd5_emit *emit)
+{
+   return !emit->indirect && !FD_DBG(DIRECT) &&
+          !fd5_emit_get_vp(emit)->stream_output.num_outputs &&
+          !ctx->streamout.num_targets &&
+          !ctx->shaderbuf[MESA_SHADER_FRAGMENT].enabled_mask &&
+          !ctx->shaderimg[MESA_SHADER_FRAGMENT].enabled_mask &&
+          !ctx->shaderbuf[MESA_SHADER_VERTEX].enabled_mask &&
+          !ctx->shaderimg[MESA_SHADER_VERTEX].enabled_mask &&
+          resources_size(ctx, emit) <= 0x4000;
+}
+
+static void
+emit_resources(struct fd_context *ctx, struct fd_ringbuffer *ring,
+               struct fd5_emit *emit, bool reload) assert_dt
+{
+   const struct ir3_shader_variant *fp = fd5_emit_get_fp(emit);
+   bool needs_border = false;
+
+   if (reload || (ctx->dirty_shader[MESA_SHADER_VERTEX] & FD_DIRTY_SHADER_TEX)) {
+      needs_border |=
+         emit_textures(ctx, ring, SB4_VS_TEX, &ctx->tex[MESA_SHADER_VERTEX]);
+      OUT_PKT4(ring, REG_A5XX_TPL1_VS_TEX_COUNT, 1);
+      OUT_RING(ring, ctx->tex[MESA_SHADER_VERTEX].num_textures);
+   }
+
+   if (reload || (ctx->dirty_shader[MESA_SHADER_FRAGMENT] & FD_DIRTY_SHADER_TEX)) {
+      needs_border |=
+         emit_textures(ctx, ring, SB4_FS_TEX, &ctx->tex[MESA_SHADER_FRAGMENT]);
+   }
+
+   OUT_PKT4(ring, REG_A5XX_TPL1_FS_TEX_COUNT, 1);
+   OUT_RING(ring, ctx->shaderimg[MESA_SHADER_FRAGMENT].enabled_mask
+                     ? ~0
+                     : ctx->tex[MESA_SHADER_FRAGMENT].num_textures);
+
+   OUT_PKT4(ring, REG_A5XX_TPL1_CS_TEX_COUNT, 1);
+   OUT_RING(ring, 0);
+
+   if (needs_border)
+      emit_border_color(ctx, ring);
+
+   if (!emit->binning_pass && !emit->draw_state) {
+      if (reload || (ctx->dirty_shader[MESA_SHADER_FRAGMENT] & FD_DIRTY_SHADER_SSBO))
+         emit_ssbos(ctx, ring, SB4_SSBO, &ctx->shaderbuf[MESA_SHADER_FRAGMENT],
+                  fp);
+
+      if (reload || (ctx->dirty_shader[MESA_SHADER_FRAGMENT] & FD_DIRTY_SHADER_IMAGE))
+         fd5_emit_images(ctx, ring, MESA_SHADER_FRAGMENT, fp);
+   }
+}
+
+static void
+emit_resource_group(struct fd_context *ctx, struct fd_ringbuffer *ring,
+                    struct fd5_emit *emit) assert_dt
+{
+   const struct ir3_shader_variant *vp = fd5_emit_get_vp(emit);
+   const struct ir3_shader_variant *fp = fd5_emit_get_fp(emit);
+   enum fd_dirty_shader_state vs_dirty = ctx->dirty_shader[MESA_SHADER_VERTEX];
+   enum fd_dirty_shader_state fs_dirty = ctx->dirty_shader[MESA_SHADER_FRAGMENT];
+
+   if (!vs_dirty && !fs_dirty && !vp->need_driver_params &&
+       !(emit->dirty & (FD_DIRTY_PROG | FD_DIRTY_VTXBUF | FD_DIRTY_VTXSTATE)))
+      return;
+
+   struct fd_ringbuffer *state = fd_submit_new_ringbuffer(
+      ctx->batch->submit, resources_size(ctx, emit), FD_RINGBUFFER_STREAMING);
+
+   /* A later group replaces this one, so it has to be complete: */
+   ctx->dirty_shader[MESA_SHADER_VERTEX] = (enum fd_dirty_shader_state)~0;
+   ctx->dirty_shader[MESA_SHADER_FRAGMENT] = (enum fd_dirty_shader_state)~0;
+
+   ir3_emit_vs_consts(vp, state, ctx, emit->info, emit->indirect, emit->draw);
+   ir3_emit_fs_consts(fp, state, ctx);
+   emit_resources(ctx, state, emit, true);
+   fd5_emit_vertex_bufs(state, emit);
+
+   /* the binning pass still needs these: */
+   ctx->dirty_shader[MESA_SHADER_VERTEX] = vs_dirty;
+   ctx->dirty_shader[MESA_SHADER_FRAGMENT] = fs_dirty;
+
+   emit_draw_state(ring, state, FD5_GROUP_RESOURCES);
+}
+
 void
 fd5_emit_state(struct fd_context *ctx, struct fd_ringbuffer *ring,
                struct fd5_emit *emit)
@@ -501,7 +635,6 @@ fd5_emit_state(struct fd_context *ctx, struct fd_ringbuffer *ring,
    const struct ir3_shader_variant *vp = fd5_emit_get_vp(emit);
    const struct ir3_shader_variant *fp = fd5_emit_get_fp(emit);
    const enum fd_dirty_3d_state dirty = emit->dirty;
-   bool needs_border = false;
 
    emit_marker5(ring, 5);
 
@@ -651,8 +784,16 @@ fd5_emit_state(struct fd_context *ctx, struct fd_ringbuffer *ring,
       OUT_RING(ring, A5XX_RB_VIEWPORT_ZCLAMP_FAR(zfar));
    }
 
-   if (dirty & FD_DIRTY_PROG)
-      fd5_program_emit(ctx, ring, emit);
+   if (dirty & FD_DIRTY_PROG) {
+      if (emit->draw_state) {
+         struct fd_ringbuffer *state = fd_submit_new_ringbuffer(
+            ctx->batch->submit, 0x800, FD_RINGBUFFER_STREAMING);
+         fd5_program_emit(ctx, state, emit);
+         emit_draw_state(ring, state, FD5_GROUP_PROG);
+      } else {
+         fd5_program_emit(ctx, ring, emit);
+      }
+   }
 
    if (dirty & FD_DIRTY_RASTERIZER) {
       struct fd5_rasterizer_stateobj *rasterizer =
@@ -737,9 +878,11 @@ fd5_emit_state(struct fd_context *ctx, struct fd_ringbuffer *ring,
                         A5XX_SP_FS_OUTPUT_CNTL_SAMPLEMASK_REGID(smask_regid));
    }
 
-   ir3_emit_vs_consts(vp, ring, ctx, emit->info, emit->indirect, emit->draw);
-   if (!emit->binning_pass)
-      ir3_emit_fs_consts(fp, ring, ctx);
+   if (!emit->draw_state) {
+      ir3_emit_vs_consts(vp, ring, ctx, emit->info, emit->indirect, emit->draw);
+      if (!emit->binning_pass)
+         ir3_emit_fs_consts(fp, ring, ctx);
+   }
 
    const struct ir3_stream_output_info *info = &vp->stream_output;
    if (info->num_outputs) {
@@ -866,39 +1009,10 @@ fd5_emit_state(struct fd_context *ctx, struct fd_ringbuffer *ring,
    /* The program's HLSQ_UPDATE_CNTL write discards state loaded before it
     * that no draw has used yet, so reload it after the program.
     */
-   bool reload = dirty & FD_DIRTY_PROG;
-
-   if (reload || (ctx->dirty_shader[MESA_SHADER_VERTEX] & FD_DIRTY_SHADER_TEX)) {
-      needs_border |=
-         emit_textures(ctx, ring, SB4_VS_TEX, &ctx->tex[MESA_SHADER_VERTEX]);
-      OUT_PKT4(ring, REG_A5XX_TPL1_VS_TEX_COUNT, 1);
-      OUT_RING(ring, ctx->tex[MESA_SHADER_VERTEX].num_textures);
-   }
-
-   if (reload || (ctx->dirty_shader[MESA_SHADER_FRAGMENT] & FD_DIRTY_SHADER_TEX)) {
-      needs_border |=
-         emit_textures(ctx, ring, SB4_FS_TEX, &ctx->tex[MESA_SHADER_FRAGMENT]);
-   }
-
-   OUT_PKT4(ring, REG_A5XX_TPL1_FS_TEX_COUNT, 1);
-   OUT_RING(ring, ctx->shaderimg[MESA_SHADER_FRAGMENT].enabled_mask
-                     ? ~0
-                     : ctx->tex[MESA_SHADER_FRAGMENT].num_textures);
-
-   OUT_PKT4(ring, REG_A5XX_TPL1_CS_TEX_COUNT, 1);
-   OUT_RING(ring, 0);
-
-   if (needs_border)
-      emit_border_color(ctx, ring);
-
-   if (!emit->binning_pass) {
-      if (reload || (ctx->dirty_shader[MESA_SHADER_FRAGMENT] & FD_DIRTY_SHADER_SSBO))
-         emit_ssbos(ctx, ring, SB4_SSBO, &ctx->shaderbuf[MESA_SHADER_FRAGMENT],
-                  fp);
-
-      if (reload || (ctx->dirty_shader[MESA_SHADER_FRAGMENT] & FD_DIRTY_SHADER_IMAGE))
-         fd5_emit_images(ctx, ring, MESA_SHADER_FRAGMENT, fp);
-   }
+   if (emit->draw_state)
+      emit_resource_group(ctx, ring, emit);
+   else
+      emit_resources(ctx, ring, emit, dirty & FD_DIRTY_PROG);
 }
 
 void
@@ -1072,13 +1186,7 @@ fd5_emit_restore(struct fd_batch *batch, struct fd_ringbuffer *ring)
    OUT_PKT4(ring, REG_A5XX_VPC_MODE_CNTL, 1);
    OUT_RING(ring, 0x00000000); /* VPC_MODE_CNTL */
 
-   /* we don't use this yet.. probably best to disable.. */
-   OUT_PKT7(ring, CP_SET_DRAW_STATE, 3);
-   OUT_RING(ring, CP_SET_DRAW_STATE__0_COUNT(0) |
-                     CP_SET_DRAW_STATE__0_DISABLE_ALL_GROUPS |
-                     CP_SET_DRAW_STATE__0_GROUP_ID(0));
-   OUT_RING(ring, CP_SET_DRAW_STATE__1_ADDR_LO(0));
-   OUT_RING(ring, CP_SET_DRAW_STATE__2_ADDR_HI(0));
+   fd5_disable_draw_state(ring);
 
    OUT_PKT4(ring, REG_A5XX_GRAS_SU_CONSERVATIVE_RAS_CNTL, 1);
    OUT_RING(ring, 0x00000000); /* GRAS_SU_CONSERVATIVE_RAS_CNTL */
